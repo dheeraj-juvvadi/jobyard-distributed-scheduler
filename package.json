@@ -1,0 +1,12 @@
+{
+  "name": "jobyard",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "dev:api": "npm run dev -w @jobyard/api",
+    "dev:worker": "npm run dev -w @jobyard/worker",
+    "dev:web": "npm run dev -w @jobyard/web",
+    "test": "npm run test -w @jobyard/api",
+    "db:migrate": "psql $DATABASE_URL -f db/001_initial.sql"
+  }
+}

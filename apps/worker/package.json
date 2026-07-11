@@ -1,0 +1,22 @@
+{
+  "name": "@jobyard/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "cron-parser": "^5.6.1",
+    "dotenv": "^16.4.5",
+    "pg": "^8.12.0",
+    "pino": "^9.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.9",
+    "@types/pg": "^8.20.0",
+    "tsx": "^4.16.2",
+    "typescript": "^5.5.3"
+  }
+}
