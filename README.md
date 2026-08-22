@@ -1,15 +1,54 @@
-# Jobyard
+# Jobyard Distributed Scheduler
 
-Jobyard is a small, production-inspired job platform. It keeps the important parts close to the surface: jobs are claimed in the database, workers announce their health, and every attempt has its own record and logs.
+Jobyard is a transactional job control plane for distributed workers. PostgreSQL is the source of truth for queue configuration, scheduling, ownership, retries, execution history, and dead-letter recovery. The API enforces organization-scoped access and bounded validation; the worker claims rows atomically; the mission-control dashboard exposes live operational state without bypassing the API.
 
-## Run it locally
+## Architecture
+
+```text
+Dashboard -> API -> PostgreSQL
+Worker    -> PostgreSQL -> External task handler
+```
+
+- The API owns authentication, authorization, validation, project and queue administration, job submission, retries, logs, and worker visibility.
+- The worker owns schedule materialization, atomic claim transitions, payload execution, completion, retry backoff, dead-letter movement, heartbeat reporting, graceful drain, and stale lease recovery.
+- PostgreSQL arbitrates concurrent access. Claiming uses a transaction with row locking and `SKIP LOCKED`; external work runs outside the claim transaction.
+
+## Core guarantees
+
+- **Scoped access:** every authenticated read and mutation is constrained by organization membership.
+- **Atomic claiming:** one due job is selected, claimed, recorded as an execution, logged, and transitioned to running in one transaction.
+- **Queue concurrency:** the claim query counts active jobs per queue before selecting another item.
+- **Ownership safety:** completion and failure updates require both the job state and `claimed_by_worker_id` to remain owned by the calling worker.
+- **Retry semantics:** failed attempts use fixed, linear, or exponential delay policies with bounded maximum delays.
+- **Dead-letter recovery:** exhausted jobs are moved to the DLQ with upsert semantics so a later retry can clear recovery state transactionally.
+- **At-least-once delivery:** a worker crash after an external side effect can result in redelivery. Producers should supply idempotency keys and downstream handlers should accept stable job identifiers.
+- **Controlled browser origins:** CORS uses an explicit allowlist from `CORS_ORIGIN`.
+
+## Dashboard
+
+The dark mission-control interface provides:
+
+- Project selection and sign-in persistence with explicit invalid-token handling.
+- Queue pause and resume controls with per-control busy state.
+- Job stream filtering by monitored queue and lifecycle status.
+- Retry actions enabled only for failed or dead-lettered jobs.
+- Inspection drawer for execution logs with accessible close controls.
+- Worker fleet health, draining indicators, polling status, relative timestamps, keyboard-visible focus, reduced-motion support, and responsive layout.
+
+## Local workflow
 
 1. Copy `.env.example` to `.env`.
 2. Start PostgreSQL: `docker compose up -d`.
 3. Install dependencies: `npm install`.
-4. In separate terminals, run `npm run dev:api`, `npm run dev:worker`, and `npm run dev:web`.
+4. Apply schema: `npm run db:migrate`.
+5. Run services in separate terminals:
+   ```bash
+   npm run dev:api
+   npm run dev:worker
+   npm run dev:web
+   ```
 
-The API runs at `http://localhost:3000`; the dashboard runs on Vite's default `http://localhost:5173`.
+The API listens on `http://localhost:3000` and the dashboard on Vite's default `http://localhost:5173`.
 
 Register the first account:
 
@@ -19,15 +58,36 @@ curl -X POST http://localhost:3000/v1/auth/register \
   -d '{"email":"dev@example.com","password":"correct-horse-battery-staple","name":"Dev"}'
 ```
 
-Use the returned token as `Authorization: Bearer <token>`. Create a project with the organization id from the database or your registration response, then create a queue, and post jobs to it. See [API documentation](docs/api.md) for request shapes.
+Send subsequent requests with `Authorization: Bearer <token>`. Request shapes are documented in [docs/api.md](docs/api.md).
 
-## What is deliberately included
+## Configuration
 
-- Users, organizations, membership-scoped projects, queues, retry policies, jobs, executions, workers, heartbeats, schedules, logs, and DLQ records.
-- Immediate, delayed, recurring cron, and batch job APIs.
-- Atomic `FOR UPDATE SKIP LOCKED` claiming, queue-level concurrency enforcement, idempotency keys, retries, a DLQ, and stale-worker recovery.
-- A responsive dashboard that polls the project overview rather than pretending the demo needs a socket server.
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string. |
+| `JWT_SECRET` | Required strong signing secret outside local development. |
+| `CORS_ORIGIN` | Comma-separated browser origin allowlist; `*` enables all origins explicitly. |
+| `LOG_LEVEL` | Pino level, defaulting to `info`. |
+| `WORKER_NAME` | Stable worker identity used for restart-safe registration. |
+| `WORKER_CONCURRENCY` | Bounded parallel slots, default `5`. |
+| `WORKER_STALE_SECONDS` | Lease age before abandoned jobs are reclaimed. |
+| `WEBHOOK_ALLOWED_HOSTS` | Comma-separated egress hosts; empty permits HTTP and HTTPS targets. |
+| `WEBHOOK_TIMEOUT_MS` | Webhook timeout, default `10000`. |
+| `DATABASE_POOL_MAX` | Worker connection pool ceiling, default `10`. |
 
-## Limitations before a real production launch
+## Validation
 
-Job payload execution is intentionally limited to a small webhook runner to make the boundary visible. Production code needs an allowlist or per-project egress policy, encrypted credentials, payload schema versions, rate limiting, retention jobs, and an external secrets manager. See [design decisions](docs/design-decisions.md).
+Install dependencies, then run the complete workspace check:
+
+```bash
+npm test
+npm run build -w @jobyard/api
+npm run build -w @jobyard/worker
+npm run build -w @jobyard/web
+```
+
+The suites cover scheduler claim/complete/fail/reclaim behavior, webhook protocol and host policy, Express request handling, validation and pagination boundaries, idempotent duplicates, uniqueness conflicts, cross-project retry-policy isolation, retry races, CORS rejection, and dashboard interaction states.
+
+## Operational boundary
+
+The bundled runner executes webhook-style payloads. A production deployment should add per-project credential storage and encryption, payload schema versioning, egress rate limits, audit retention, metrics, tracing, alerting, and database maintenance jobs. See [docs/design-decisions.md](docs/design-decisions.md) for trade-offs.

@@ -1,12 +1,18 @@
 {
   "name": "jobyard",
+  "version": "1.0.0",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dheeraj-juvvadi/jobyard-distributed-scheduler.git"
+  },
   "private": true,
   "workspaces": ["apps/*"],
   "scripts": {
     "dev:api": "npm run dev -w @jobyard/api",
     "dev:worker": "npm run dev -w @jobyard/worker",
     "dev:web": "npm run dev -w @jobyard/web",
-    "test": "npm run test -w @jobyard/api",
+    "test": "npm run test -w @jobyard/api && npm run test -w @jobyard/web && npm run test -w @jobyard/worker",
     "db:migrate": "psql $DATABASE_URL -f db/001_initial.sql"
   }
 }
